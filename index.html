@@ -25,10 +25,17 @@ button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
 button.mini{padding:7px 10px;font-size:14px;border-radius:10px}
 button.del{background:#fff;color:#c2410c;border:1px solid var(--line)}
 .cap{font-size:13px;color:var(--mut)}
+.badge{display:inline-block;background:var(--acc-soft);color:#c2410c;border-radius:999px;padding:3px 10px;font-size:13px}
+.badge.ok{background:#ecfdf3;color:var(--ok)}
+.badge.warn{background:#fef9ec;color:#a16207}
+.badge.mut{background:#f5efe7;color:var(--mut)}
 .item{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:14px;padding:10px;margin:8px 0;background:#fff}
 .item .thumb{width:48px;height:48px;border-radius:10px;background:var(--acc-soft);flex:0 0 auto;object-fit:cover}
-.item .fld{flex:1 1 90px}
-.item .fld label{display:block;font-size:12px;color:var(--mut);margin-bottom:2px}
+.item .body{flex:1 1 auto;min-width:0}
+.item .fname{font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px}
+.item .fld{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.item input[type=date]{max-width:150px;padding:6px 8px}
+.item input[type=number]{max-width:78px;padding:6px 8px}
 .hidden{display:none}
 .zonehead{display:flex;gap:8px;align-items:center}
 .zname{flex:1 1 auto;font-weight:700;font-size:17px}
@@ -36,10 +43,9 @@ button.del{background:#fff;color:#c2410c;border:1px solid var(--line)}
 hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 .tot{font-size:15px}
 .tot b{font-size:18px}
-.chip{background:#f5efe7;border-radius:10px;padding:4px 10px;font-size:13px;color:var(--mut);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.toggler{cursor:pointer;user-select:none}
-.status-ok{color:var(--ok)}
-.status-no{color:#b91c1c}
+.chip{background:#f5efe7;border-radius:10px;padding:4px 10px;font-size:13px;color:var(--mut);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toggler{cursor:pointer;user-select:none;padding:4px 0;font-weight:600}
+.status{min-height:18px;font-size:13px;color:var(--mut)}
 </style>
 </head>
 <body>
@@ -48,9 +54,9 @@ hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 
 <div class="card">
   <div class="row">
-    <div class="fld grow" style="max-width:180px">
+    <div class="grow" style="max-width:180px">
       <label class="cap">Тариф, руб/кВт·ч</label>
-      <input type="number" id="tariff" step="0.0001" min="0" value="0.0487">
+      <input type="number" id="tariff" step="0.01" min="0" value="0.25">
     </div>
     <div class="grow">
       <div class="cap">Итого по всем зонам</div>
@@ -59,273 +65,359 @@ hr{border:0;border-top:1px solid var(--line);margin:12px 0}
   </div>
 </div>
 
-<div id="zones"></div>
-
-<p class="cap">Часы считаются по верхнему графику «Клапан»: сначала находится красная пунктирная метка справа, затем линия «выкл» — и только оранжевые столбцы импульсов между «вкл» и «выкл». Текст «23:59», заголовок «Клапан» и график температуры в расчёт не попадают. Кадр без графика клапана помечается «не распознано». Даты: из имени файла, если в нём есть дата; иначе — кнопкой «Проставить по порядку».</p>
+<div class="card">
+  <div class="row">
+    <button id="pickFolder" class="mini">📁 Выбрать папку со скриншотами</button>
+    <span class="chip" id="folderChip" style="display:none"></span>
+    <span class="status" id="progress"></span>
+  </div>
+  <p class="cap" style="margin:8px 0 0">Каждая <b>подпапка</b> внутри выбранной папки становится зоной: имя подпапки — имя зоны, скриншоты внутри — её дни. Одна общая папка без подпапок — одна зона.</p>
 </div>
 
-<input type="file" id="fFiles" accept="image/*" multiple class="hidden">
-<input type="file" id="fFolder" webkitdirectory class="hidden">
+<div id="zones"></div>
+
+<p class="cap">Часы считаются по верхнему графику «Клапан»: столбец «вкл», если на нём есть оранжевая линия выше уровня «выкл». Текст, заливка и правая метка времени в расчёт не попадают. Даты: из имени файла, если в нём есть дата, иначе по порядку от дня «Даты с» (+1 день на файл).</p>
+</div>
+
+<input type="file" id="fFolder" webkitdirectory multiple class="hidden">
 
 <script>
 'use strict';
-var state = { tariff: 0.0487, zones: [] };
-var pickZone = null, pickMode = null;
-var blobs = {}; // key -> URL объекта (живёт только в текущей сессии)
+var state = { tariff: 0.25, zones: [] };
+var blobIndex = {}; /* key -> File (текущая сессия) */
 
 function save(){ try{ localStorage.setItem('calcOtop', JSON.stringify(state)); }catch(e){} }
+var saveT=null;
+function saveSoon(){ clearTimeout(saveT); saveT=setTimeout(save,300); }
 function load(){
-  var fresh = true;
-  try{ if(localStorage.getItem('calcOtop')) fresh = false; }catch(e){}
   try{ var s = localStorage.getItem('calcOtop'); if(s){ state = JSON.parse(s); } }catch(e){}
+  if(!state) state = {tariff:0.25, zones:[]};
   if(!state.zones) state.zones = [];
-  if(fresh && !state.zones.length){
-    state.zones = [
-      { name:'Зал',     kw:4, items:[], folder:'', open:true },
-      { name:'Кухня',   kw:1, items:[], folder:'', open:true },
-      { name:'Санузел', kw:1, items:[], folder:'', open:true }
-    ];
-    save();
-  }
 }
-load();
 
 function esc(s){ return String(s==null?'':s).replace(/[&<>\"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
 function itemKey(f){ return f.name + '|' + f.size; }
-function dateFromName(n){
-  var m = n.match(/(\d{4})-(\d{2})-(\d{2})/);
-  if(m) return m[1]+'-'+m[2]+'-'+m[3];
-  m = n.match(/(\d{2})\.(\d{2})\.(\d{4})/);
-  if(m) return m[3]+'-'+m[2]+'-'+m[1];
-  return '';
+function fmt(n,d){ var x=Number(n)||0; return x.toFixed(d==null?2:d).replace('.',','); }
+function fileNum(name){ var m=String(name).match(/(\d{4,})/); return m?parseInt(m[1],10):null; }
+function cmpName(a,b){
+  var na=fileNum(a), nb=fileNum(b);
+  if(na!==null&&nb!==null&&na!==nb) return na-nb;
+  return String(a.name||a).localeCompare(String(b.name||b));
+}
+function fileNameDate(name){
+  var s=String(name), m;
+  m=s.match(/(20\d{2})-(\d{2})-(\d{2})/);
+  if(!m) m=s.match(/(20\d{2})[._](\d{2})[._](\d{2})/);
+  if(!m) m=s.match(/(20\d{6})/);
+  if(m){
+    var y,mo,dd;
+    if(m[1].length===8){ y=+m[1].slice(0,4); mo=+m[1].slice(4,6); dd=+m[1].slice(6,8); }
+    else { y=+m[1]; mo=+m[2]; dd=+m[3]; }
+    if(y>=2019&&y<=2035&&mo>=1&&mo<=12&&dd>=1&&dd<=31)
+      return y+'-'+('0'+mo).slice(-2)+'-'+('0'+dd).slice(-2);
+  }
+  return null;
+}
+function addDays(iso,n){
+  var p=iso.split('-'), d=new Date(+p[0], +p[1]-1, +p[2]);
+  d.setDate(d.getDate()+n);
+  return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);
 }
 
-function render(){
-  var host = document.getElementById('zones');
-  var html = '';
-  state.zones.forEach(function(z, zi){
-    var hours = 0;
-    z.items.forEach(function(it){ hours += (+it.hours || 0); });
-    var kwh = hours * (+z.kw || 0);
-    html += '<div class="card" data-zi="'+zi+'">'
-      + '<div class="zonehead">'
-      +   '<input type="text" class="zname" data-act="name" value="'+esc(z.name)+'">'
-      +   '<input type="number" class="zkw" data-act="kw" step="0.1" min="0" value="'+esc(z.kw)+'">'
-      +   '<span class="cap">кВт</span>'
-      +   '<button class="mini del" data-act="delZone">✕</button>'
-      + '</div>'
-      + '<div class="row" style="margin-top:8px">'
-      +   '<button class="mini" data-act="pickFiles">📷 Скриншоты</button>'
-      +   '<button class="mini ghost" data-act="pickFolder">📁 Папка</button>'
-      +   (z.folder ? '<span class="chip">📁 '+esc(z.folder)+'</span>' : '')
-      + '</div>'
-      + '<div class="row" style="margin-top:8px">'
-      +   '<span class="cap">Даты с</span>'
-      +   '<input type="date" data-act="startDate" style="max-width:160px" value="'+esc(z.startDate||'')+'">'
-      +   '<button class="mini ghost" data-act="fillDates">Проставить по порядку</button>'
-      + '</div>'
-      + '<hr>'
-      + '<div class="toggler" data-act="toggle">📷 Скриншоты — '+z.items.length+' · всего '+hours.toFixed(2)+' ч '+(z.open?'▲':'▼')+'</div>'
-      + '<div class="'+(z.open?'':'hidden')+'" data-part="items">';
-    z.items.forEach(function(it, ii){
-      var st;
-      if(it.recognized === true) st = '<span class="status-ok">распознано '+(+it.hours).toFixed(2)+' ч</span>';
-      else if(it.recognized === false) st = '<span class="status-no">не распознано</span>';
-      else st = 'обрабатывается…';
-      html += '<div class="item" data-ii="'+ii+'">'
-        + (it.thumb ? '<img class="thumb" src="'+it.thumb+'" alt="">' : '<div class="thumb"></div>')
-        + '<div class="fld"><label>Дата</label><input type="date" data-act="itDate" value="'+esc(it.date||'')+'"></div>'
-        + '<div class="fld"><label>ч</label><input type="number" data-act="itHours" step="0.01" min="0" value="'+(it.hours==null?'':esc(it.hours))+'"></div>'
-        + '<div class="fld" style="flex:1.4 1 110px"><span class="cap">'+st+(it.manual?' (вручную)':'')+'</span></div>'
-        + '<button class="mini ghost" data-act="reProc">↺</button>'
-        + '<button class="mini del" data-act="delItem">✕</button>'
-        + '</div>';
-    });
-    html += '</div>'
-      + '<hr><div class="tot">Часы: <b>'+hours.toFixed(2)+' ч</b> · <b>'+kwh.toFixed(2)+' кВт·ч</b> · <b>'+(kwh*state.tariff).toFixed(2)+' руб</b></div>'
-      + '</div>';
-  });
-  host.innerHTML = html;
-  var tKwh = 0;
-  state.zones.forEach(function(z){
-    var h = 0; z.items.forEach(function(it){ h += (+it.hours||0); });
-    tKwh += h*(+z.kw||0);
-  });
-  document.getElementById('grand').textContent =
-    tKwh.toFixed(2)+' кВт·ч · '+(tKwh*state.tariff).toFixed(2)+' руб';
+/* ---------- детектор клапана ---------- */
+function detectValve(d,W,H){
+  var N=W*H, mO=new Uint8Array(N), mR=new Uint8Array(N);
+  for(var i=0,p=0;i<d.length;i+=4,p++){
+    var r=d[i],g=d[i+1],b=d[i+2];
+    if(r>200&&g>60&&g<200&&b<140&&(r-b)>80) mO[p]=1;
+    else if(r>200&&g<130&&b<130&&(r-g)>80) mR[p]=1;
+  }
+  var colR=new Int32Array(W), x,y,o;
+  for(y=0;y<H;y++){o=y*W; for(x=0;x<W;x++) if(mR[o+x]) colR[x]++;}
+  var xs=[]; for(x=0;x<W;x++) if(colR[x]>=30) xs.push(x);
+  if(!xs.length) return null;
+  var clA=-1,clB=-1,s=xs[0],p2=xs[0],k;
+  for(k=1;k<xs.length;k++){
+    if(xs[k]-p2<=6){ p2=xs[k]; }
+    else { if(clA<0){clA=s;clB=p2;} s=p2=xs[k]; }
+  }
+  if(clA<0){clA=s;clB=p2;}
+  var mx=(clA+clB)>>1;
+  var x0=Math.max(0,mx-4), x1=Math.min(W-1,mx+4);
+  var runs=[],rs=-1,re=-1;
+  for(y=0;y<H;y++){
+    var any=false; for(x=x0;x<=x1;x++) if(mR[y*W+x]){any=true;break;}
+    if(any){ if(rs<0) rs=y; re=y; }
+    else if(rs>=0 && y-re>40){ runs.push([rs,re]); rs=-1; }
+  }
+  if(rs>=0) runs.push([rs,re]);
+  if(!runs.length) return null;
+  var top=runs[0][0];
+  var nextStart = runs.length>1 ? runs[1][0] : H;
+  var yEnd=Math.min(top+600, nextStart-20, H-1);
+  var best=-1,baseY=-1;
+  for(y=top;y<=yEnd;y++){ o=y*W; var s2=0; for(x=0;x<mx-4;x++) if(mO[o+x]) s2++; if(s2>best){best=s2;baseY=y;} }
+  var left=-1;
+  for(x=0;x<mx-4&&left<0;x++){ for(y=top;y<=yEnd;y++){ if(mO[y*W+x]){left=x;break;} } }
+  if(left<0) return null;
+  var right=mx-4, width=right-left;
+  if(width<50 || best<width*0.5) return null;
+  var yB=baseY-18; if(yB<=top) return null;
+  var on=new Array(width), onCount=0;
+  for(x=0;x<width;x++){
+    var hit=false;
+    for(y=top;y<=yB;y++){ if(mO[y*W+(left+x)]){hit=true;break;} }
+    on[x]=hit?1:0; if(hit) onCount++;
+  }
+  /* импульсы: слить разрывы <=3 px, отбросить короче 8 px */
+  var rr=[],cur=0,st=0;
+  for(x=0;x<width;x++){
+    if(on[x]){ if(!cur){st=x;} cur++; }
+    else if(cur){ rr.push([st,cur]); cur=0; }
+  }
+  if(cur) rr.push([st,cur]);
+  var merged=[];
+  for(k=0;k<rr.length;k++){
+    if(merged.length && rr[k][0]-(merged[merged.length-1][0]+merged[merged.length-1][1])<=3)
+      merged[merged.length-1][1]+=rr[k][1]+(rr[k][0]-(merged[merged.length-1][0]+merged[merged.length-1][1]));
+    else merged.push([rr[k][0],rr[k][1]]);
+  }
+  var pulses=0;
+  for(k=0;k<merged.length;k++) if(merged[k][1]>=8) pulses++;
+  return { hours: onCount/width*24, pulses: pulses };
 }
 
-function zoneAt(el){ var c = el.closest('[data-zi]'); return c ? +c.getAttribute('data-zi') : -1; }
-function itemAt(el){ var c = el.closest('[data-ii]'); return c ? +c.getAttribute('data-ii') : -1; }
-
-document.addEventListener('click', function(ev){
-  var t = ev.target.closest('[data-act]'); if(!t) return;
-  var act = t.getAttribute('data-act');
-  var zi = zoneAt(t); if(zi < 0) return;
-  var z = state.zones[zi];
-  if(act === 'delZone'){ if(confirm('Удалить зону «'+z.name+'»?')){ state.zones.splice(zi,1); save(); render(); } }
-  else if(act === 'pickFiles'){ pickZone = zi; pickMode = 'files'; document.getElementById('fFiles').value=''; document.getElementById('fFiles').click(); }
-  else if(act === 'pickFolder'){ pickZone = zi; pickMode = 'folder'; document.getElementById('fFolder').value=''; document.getElementById('fFolder').click(); }
-  else if(act === 'toggle'){ z.open = !z.open; save(); render(); }
-  else if(act === 'fillDates'){
-    if(!z.startDate){ alert('Сначала укажите дату в поле «Даты с»'); return; }
-    var d = new Date(z.startDate+'T00:00:00');
-    z.items.forEach(function(it){
-      if(!it.date){
-        it.date = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-      }
-      d.setDate(d.getDate()+1);
-    });
-    save(); render();
-  }
-  else if(act === 'reProc'){
-    var ii = itemAt(t);
-    var it = z.items[ii]; if(!it) return;
-    var url = blobs[it.key];
-    if(!url){ alert('Файл доступен только в текущей сессии. Выберите папку заново — часы пересчитаются автоматически.'); return; }
-    var img = new Image();
-    img.onload = function(){ detectHours(img).then(function(h){ it.recognized = (h!=null); it.hours = (h==null?null:h); save(); render(); }); };
-    img.src = url;
-  }
-  else if(act === 'delItem'){
-    z.items.splice(itemAt(t),1); save(); render();
-  }
-});
-
-document.addEventListener('change', function(ev){
-  var t = ev.target; if(!t.hasAttribute || !t.hasAttribute('data-act')) return;
-  var act = t.getAttribute('data-act');
-  var zi = zoneAt(t); if(zi < 0) return;
-  var z = state.zones[zi];
-  if(act === 'name'){ z.name = t.value; save(); }
-  else if(act === 'kw'){ z.kw = +t.value||0; save(); render(); }
-  else if(act === 'startDate'){ z.startDate = t.value; save(); }
-  else if(act === 'itDate'){ z.items[itemAt(t)].date = t.value; save(); }
-  else if(act === 'itHours'){
-    var it = z.items[itemAt(t)];
-    it.hours = t.value===''?null:(+t.value||0); it.manual = t.value!=='';
-    save(); render();
-  }
-});
-document.getElementById('tariff').addEventListener('input', function(){ state.tariff = +this.value||0; save(); render(); });
-
-document.getElementById('fFiles').addEventListener('change', function(){ addFiles(this.files); });
-document.getElementById('fFolder').addEventListener('change', function(){ addFiles(this.files); });
-
-function addFiles(fileList){
-  if(pickZone == null) return;
-  var z = state.zones[pickZone];
-  var files = Array.prototype.slice.call(fileList).filter(function(f){ return /^image\//.test(f.type); });
-  if(pickMode === 'folder' && files.length){
-    var path = files[0].webkitRelativePath || '';
-    z.folder = path.split('/')[0] || '';
-  }
-  var zi = pickZone;
-  files.forEach(function(f){
-    var key = itemKey(f);
-    var old = null;
-    z.items.forEach(function(it){ if(it.key === key) old = it; });
-    var it = { key:key, name:f.name, date:(old&&old.date)||dateFromName(f.name), hours:(old&&old.hours)!=null?old.hours:null, manual:old?old.manual:false, recognized:false, thumb:(old&&old.thumb)||null };
-    z.items.push(it);
-    blobs[key] = URL.createObjectURL(f);
-    queue.push({ z:z, it:it, file:f });
-  });
-  save(); render(); pump();
+/* ---------- распознавание ---------- */
+var queue=[], busy=false, qtotal=0, qdone=0;
+function enqueue(it){ if(blobIndex[it.key]) { queue.push(it); startQueue(); } }
+function startQueue(){
+  if(busy||!queue.length) return;
+  busy=true; qtotal=queue.length; qdone=0; showProgress();
+  nextOne();
 }
-
-var queue = [], busy = false;
-function pump(){
-  if(busy || !queue.length) return;
-  busy = true;
-  var job = queue.shift();
-  processFile(job).then(function(){ busy = false; pump(); });
-}
-function processFile(job){
-  var it = job.it;
-  return new Promise(function(res){
-    var url = blobs[it.key];
-    var img = new Image();
-    img.onload = function(){
-      var t = document.createElement('canvas');
-      var s = Math.min(1, 96/Math.max(img.naturalWidth||1, img.naturalHeight||1));
-      t.width = Math.max(1, Math.round(img.naturalWidth*s));
-      t.height = Math.max(1, Math.round(img.naturalHeight*s));
-      t.getContext('2d').drawImage(img, 0, 0, t.width, t.height);
-      it.thumb = t.toDataURL('image/jpeg', 0.7);
-      detectHours(img).then(function(h){
-        it.recognized = (h != null);
-        if(!it.manual) it.hours = (h == null ? null : h);
-        save(); render(); res();
-      });
-    };
-    img.onerror = function(){ it.recognized = false; it.hours = it.manual ? it.hours : null; save(); render(); res(); };
-    img.src = url;
-  });
-}
-
-/* ---- детектор импульсов ----
-   1) ищем красную пунктирную метку времени справа (вертикальная красная линия);
-   2) её верх — уровень «вкл», низ — район «выкл»;
-   3) базовая линия «выкл» — строка с максимумом оранжевых пикселей ниже метки;
-   4) столбец «вкл», если в нём есть оранжевый пиксель выше базовой линии;
-   5) часы = доля столбцов «вкл» от ширины графика × 24. Текст «23:59», заголовок
-      «Клапан ВЫКЛ» и график температуры лежат вне найденной зоны и не учитываются. */
-function detectHours(img){
-  return new Promise(function(res){
+function nextOne(){
+  if(!queue.length){ busy=false; progress(''); render(); saveSoon(); return; }
+  var it=queue.shift();
+  qdone++;
+  var f=blobIndex[it.key];
+  if(!f){ nextOne(); return; }
+  var url=URL.createObjectURL(f), img=new Image();
+  img.onload=function(){
     try{
-      var W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
-      if(!W || !H) return res(null);
-      var sc = Math.min(1, 4096/Math.max(W,H));
-      var cw = Math.max(1, Math.round(W*sc)), ch = Math.max(1, Math.round(H*sc));
-      var cv = document.createElement('canvas'); cv.width=cw; cv.height=ch;
-      var cx = cv.getContext('2d', {willReadFrequently:true});
-      cx.drawImage(img, 0, 0, cw, ch);
-      var d = cx.getImageData(0,0,cw,ch).data;
-      var or = new Uint8Array(cw*ch), rd = new Uint8Array(cw*ch);
-      var orCol = new Int32Array(cw), rdCol = new Int32Array(cw);
-      var x, y, p = 0, r, g, b;
-      for(y=0;y<ch;y++){
-        for(x=0;x<cw;x++,p+=4){
-          r=d[p]; g=d[p+1]; b=d[p+2];
-          if(r>200 && g>90 && g<190 && b<120 && (r-g)>60){ or[y*cw+x]=1; orCol[x]++; }
-          else if(r>190 && g<120 && b<120 && (r-g)>90 && (r-b)>90){ rd[y*cw+x]=1; rdCol[x]++; }
-        }
-      }
-      var xm=-1, best=0;
-      for(x=0;x<cw;x++) if(rdCol[x]>best){ best=rdCol[x]; xm=x; }
-      if(xm<0 || best<8) return res(null);
-      var rows=[]; for(y=0;y<ch;y++) if(rd[y*cw+xm]) rows.push(y);
-      if(!rows.length) return res(null);
-      var gapR = Math.max(6, Math.round(0.02*ch));
-      var cl=[], s0=rows[0], pv=rows[0];
-      for(var i=1;i<rows.length;i++){ if(rows[i]-pv>gapR){ cl.push([s0,pv]); s0=rows[i]; } pv=rows[i]; }
-      cl.push([s0,pv]);
-      var ymin = cl[0][0], ymaxv = cl[0][1];
-      if(ymaxv - ymin < 0.06*ch) return res(null);
-      var ymaxE = Math.min(ymaxv + Math.max(20, Math.round(0.04*ch)), ch-1);
-      var rowCnt = new Int32Array(ch);
-      var c, off;
-      for(y=ymin;y<=ymaxE;y++){ c=0; off=y*cw; for(x=0;x<cw;x++) if(or[off+x]) c++; rowCnt[y]=c; }
-      var base = ymin, bR = -1;
-      for(y=ymin;y<=ymaxE;y++) if(rowCnt[y]>bR){ bR=rowCnt[y]; base=y; }
-      if(bR < 0.25*cw) return res(null);
-      var colAny = new Uint8Array(cw);
-      for(y=ymin;y<=ymaxE;y++){ off=y*cw; for(x=0;x<cw;x++) if(or[off+x]) colAny[x]=1; }
-      var x0 = -1, x1 = Math.min(xm-4, cw-1);
-      for(x=0;x<cw;x++) if(colAny[x]){ x0=x; break; }
-      if(x0<0 || x1-x0<20) return res(null);
-      var margin = Math.max(3, Math.round((base-ymin)*0.06));
-      var colHas = new Uint8Array(cw);
-      for(y=ymin;y<base-margin;y++){ off=y*cw; for(x=0;x<cw;x++) if(or[off+x]) colHas[x]=1; }
-      var onCnt = 0;
-      for(x=x0;x<=x1;x++) if(colHas[x]) onCnt++;
-      res(Math.round(onCnt/(x1-x0+1)*24*100)/100);
-    }catch(e){ res(null); }
+      var W=img.naturalWidth,H=img.naturalHeight;
+      var cv=document.createElement('canvas'); cv.width=W; cv.height=H;
+      var ctx=cv.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(img,0,0);
+      var dta=ctx.getImageData(0,0,W,H).data;
+      var res=detectValve(dta,W,H);
+      try{
+        var tw=72, thh=Math.max(40,Math.round(tw*H/W));
+        var tc=document.createElement('canvas'); tc.width=tw; tc.height=thh;
+        tc.getContext('2d').drawImage(img,0,0,tw,thh);
+        it.thumb=tc.toDataURL('image/jpeg',0.55);
+      }catch(e2){}
+      if(res){ it.hours=+res.hours.toFixed(2); it.pulses=res.pulses; it.ok=true; it.manual=false; }
+      else { it.ok=false; it.pulses=0; it.manual=false; if(it.hours==null) it.hours=''; }
+    }catch(e){ it.ok=false; }
+    URL.revokeObjectURL(url);
+    progress('Распознаю '+qdone+' из '+qtotal+'…');
+    setTimeout(nextOne,0);
+  };
+  img.onerror=function(){ it.ok=false; URL.revokeObjectURL(url); nextOne(); };
+  img.src=url;
+}
+function progress(t){ document.getElementById('progress').textContent=t; }
+
+/* ---------- папка ---------- */
+document.getElementById('pickFolder').addEventListener('click', function(){
+  document.getElementById('fFolder').click();
+});
+document.getElementById('fFolder').addEventListener('change', function(ev){
+  var files=Array.prototype.slice.call(ev.target.files||[]);
+  ev.target.value='';
+  if(!files.length) return;
+  files=files.filter(function(f){ return /\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name); });
+  if(!files.length){ progress('В папке нет картинок'); return; }
+  var groups={}; var rootName=null;
+  files.forEach(function(f){
+    var sub=null;
+    var rel=f.webkitRelativePath||'';
+    if(rel){ var parts=rel.split('/'); if(parts.length>=2) sub=parts[parts.length-2]; if(!rootName) rootName=parts[0]; }
+    var key=sub||rootName||'Скриншоты';
+    (groups[key]=groups[key]||[]).push(f);
   });
+  var order=Object.keys(groups).sort();
+  var newOnes=[];
+  order.forEach(function(gname){
+    var z=findZone(gname);
+    if(!z){ z={id:'z'+Date.now()+Math.random().toString(36).slice(2,6), name:gname, kw:4, open:true, startDate:'', items:[]}; state.zones.push(z); }
+    groups[gname].forEach(function(f){
+      var k=itemKey(f);
+      if(!z.items.some(function(it){ return it.key===k; })){
+        var it={key:k, name:f.name, size:f.size, date:'', hours:null, pulses:0, ok:null, manual:false, dateManual:false, thumb:''};
+        z.items.push(it); blobIndex[k]=f; newOnes.push({z:z,it:it});
+      }
+    });
+    z.items.sort(function(a,b){ return cmpName(a.name,b.name); });
+  });
+  render(); saveSoon();
+  newOnes.forEach(function(p){ assignDate(p.z,p.it); });
+  newOnes.forEach(function(p){ enqueue(p.it); });
+  document.getElementById('folderChip').textContent='📁 '+(rootName||'папка');
+  document.getElementById('folderChip').style.display='';
+  saveSoon();
+});
+function findZone(name){
+  var n=String(name).trim().toLowerCase();
+  return state.zones.filter(function(z){ return String(z.name).trim().toLowerCase()===n; })[0]||null;
+}
+function assignDate(z,it){
+  if(it.dateManual) return;
+  var fd=fileNameDate(it.name);
+  if(fd){ it.date=fd; return; }
+  if(!z.startDate) return;
+  var undated=z.items.filter(function(x){ return !x.dateManual && !fileNameDate(x.name); });
+  undated.sort(function(a,b){ return cmpName(a.name,b.name); });
+  var idx=undated.indexOf(it);
+  if(idx>=0) it.date=addDays(z.startDate, idx);
+}
+function fillDates(z){
+  if(!z.startDate) { progress('Укажите «Даты с» для зоны «'+z.name+'»'); return; }
+  var sorted=z.items.slice().sort(function(a,b){ return cmpName(a.name,b.name); });
+  sorted.forEach(function(it,i){ if(!it.dateManual) it.date=addDays(z.startDate,i); });
+  render(); saveSoon();
 }
 
-document.getElementById('tariff').value = state.tariff;
+/* ---------- отрисовка ---------- */
+function zoneTotals(z){
+  var h=0, p=0, n=0;
+  z.items.forEach(function(it){ h+=(+it.hours||0); p+=(it.ok? (+it.pulses||0):0); n++; });
+  return {h:h, p:p, n:n};
+}
+function render(){
+  var host=document.getElementById('zones');
+  var html='';
+  var gk=0, gr=0;
+  state.zones.forEach(function(z,zi){
+    var t=zoneTotals(z);
+    var kwh=t.h*(+z.kw||0), rub=kwh*(+state.tariff||0);
+    gk+=kwh; gr+=rub;
+    html+='<div class="card" data-zi="'+zi+'">'
+      +'<div class="zonehead">'
+      +'<input type="text" class="zname" data-act="name" value="'+esc(z.name)+'">'
+      +'<input type="number" class="zkw" data-act="kw" step="0.1" min="0" value="'+esc(z.kw)+'">'
+      +'<span class="cap">кВт</span>'
+      +'<button class="mini del" data-act="delZone" title="Удалить зону">✕</button>'
+      +'</div>'
+      +'<div class="row" style="margin-top:8px">'
+      +'<span class="cap">Даты с</span>'
+      +'<input type="date" data-act="startDate" style="max-width:160px" value="'+esc(z.startDate||'')+'">'
+      +'<button class="mini ghost" data-act="fillDates">📅 По порядку</button>'
+      +'<button class="mini ghost" data-act="recognizeAll">🔁 Распознать все</button>'
+      +'</div>'
+      +'<div class="toggler" data-act="toggle">📷 Скриншоты — '+t.n+' · '+fmt(t.h)+' ч · '+t.p+' вкл. ▼</div>'
+      +'<div class="'+(z.open?'':'hidden')+'">'
+      + z.items.map(function(it){ return itemHtml(z,it); }).join('')
+      +'</div>'
+      +'<hr>'
+      +'<div class="tot">Часы: <b>'+fmt(t.h)+' ч</b> · '+fmt(kwh)+' кВт·ч · <b>'+fmt(rub)+' руб</b></div>'
+      +'</div>';
+  });
+  if(!state.zones.length) html='<div class="card"><span class="cap">Выберите папку — зоны создадутся сами из подпапок.</span></div>';
+  host.innerHTML=html;
+  document.getElementById('grand').textContent=fmt(gk)+' кВт·ч · '+fmt(gr)+' руб';
+}
+function itemHtml(z,it){
+  var st;
+  if(it.manual) st='<span class="badge warn">вручную</span>';
+  else if(it.ok) st='<span class="badge ok">распознано</span>';
+  else if(it.ok===false) st='<span class="badge mut">не распознано</span>';
+  else st='<span class="badge mut">—</span>';
+  return '<div class="item" data-key="'+esc(it.key)+'">'
+    +(it.thumb?'<img class="thumb" src="'+it.thumb+'">':'<div class="thumb"></div>')
+    +'<div class="body">'
+    +'<div class="fname">'+esc(it.name)+(it.pulses?' · '+it.pulses+' вкл.':'')+'</div>'
+    +'<div class="fld">'
+    +'<input type="date" data-act="date" value="'+esc(it.date||'')+'">'
+    +'<input type="number" data-act="hours" step="0.01" min="0" placeholder="часы" value="'+(it.hours==null?'':esc(it.hours))+'">'
+    +st
+    +'<button class="mini ghost" data-act="reone" title="Пересчитать">↺</button>'
+    +'<button class="mini del" data-act="delItem">✕</button>'
+    +'</div></div></div>';
+}
+
+/* ---------- события ---------- */
+document.getElementById('tariff').addEventListener('input', function(e){
+  state.tariff=+e.target.value||0; render(); saveSoon();
+});
+var host=document.getElementById('zones');
+host.addEventListener('input', function(e){
+  var el=e.target; var card=el.closest('.card'); var item=el.closest('.item');
+  if(!card) return;
+  var zi=+card.getAttribute('data-zi'); var z=state.zones[zi]; if(!z) return;
+  var act=el.getAttribute('data-act');
+  if(act==='name'){ z.name=el.value; saveSoon(); return; }
+  if(act==='kw'){ z.kw=+el.value||0; renderTotalsOnly(); saveSoon(); return; }
+  if(act==='startDate'){ z.startDate=el.value; return; }
+  if(item){
+    var key=item.getAttribute('data-key');
+    var it=z.items.filter(function(x){ return x.key===key; })[0]; if(!it) return;
+    if(act==='date'){ it.date=el.value; it.dateManual=true; saveSoon(); return; }
+    if(act==='hours'){ it.hours=el.value===''?null:+el.value; it.manual=true; render(); saveSoon(); return; }
+  }
+});
+host.addEventListener('change', function(e){
+  var el=e.target; var card=el.closest('.card');
+  if(!card) return;
+  var zi=+card.getAttribute('data-zi'); var z=state.zones[zi]; if(!z) return;
+  if(el.getAttribute('data-act')==='startDate' && z.startDate){ fillDates(z); }
+});
+host.addEventListener('click', function(e){
+  var el=e.target.closest('[data-act]'); if(!el) return;
+  var card=el.closest('.card'); if(!card) return;
+  var zi=+card.getAttribute('data-zi'); var z=state.zones[zi]; if(!z) return;
+  var act=el.getAttribute('data-act');
+  if(act==='delZone'){ if(confirm('Удалить зону «'+z.name+'»?')){ state.zones.splice(zi,1); render(); saveSoon(); } return; }
+  if(act==='fillDates'){ fillDates(z); return; }
+  if(act==='recognizeAll'){
+    z.items.forEach(function(it){ enqueue(it); }); return;
+  }
+  if(act==='toggle'){ z.open=!z.open; render(); saveSoon(); return; }
+  if(act==='delItem'){
+    var item=el.closest('.item'); if(!item) return;
+    var key=item.getAttribute('data-key');
+    z.items=z.items.filter(function(x){ return x.key!==key; });
+    render(); saveSoon(); return;
+  }
+  if(act==='reone'){
+    var item=el.closest('.item'); if(!item) return;
+    var key2=item.getAttribute('data-key');
+    var it2=z.items.filter(function(x){ return x.key===key2; })[0];
+    if(it2) enqueue(it2);
+    return;
+  }
+});
+function renderTotalsOnly(){
+  var gk=0,gr=0;
+  state.zones.forEach(function(z){
+    var t=zoneTotals(z); var kwh=t.h*(+z.kw||0); gk+=kwh; gr+=kwh*(+state.tariff||0);
+  });
+  document.getElementById('grand').textContent=fmt(gk)+' кВт·ч · '+fmt(gr)+' руб';
+}
+
+/* ---------- старт ---------- */
+load();
+if(!state.zones.length){
+  state.zones=[
+    {id:'z1',name:'Зал',kw:4,open:true,startDate:'',items:[]},
+    {id:'z2',name:'Кухня',kw:1,open:true,startDate:'',items:[]},
+    {id:'z3',name:'Санузел',kw:1,open:true,startDate:'',items:[]}
+  ];
+  save();
+}
+document.getElementById('tariff').value=state.tariff;
 render();
 </script>
 </body>
 </html>
+ 

@@ -69,7 +69,7 @@ hr{border:0;border-top:1px solid var(--line);margin:12px 0}
   <div class="row">
     <input type="text" id="newName" class="grow" placeholder="Название зоны (например, Зал)">
     <input type="number" id="newKw" class="zkw" step="0.1" min="0" placeholder="кВт">
-    <button id="addZone" class="mini">＋ Зона</button>
+    <button id="addZone" class="mini" data-act="addZone">＋ Зона</button>
   </div>
 </div>
 
@@ -90,6 +90,12 @@ function save(){ try{ localStorage.setItem('calcOtop', JSON.stringify(state)); }
 function load(){
   try{ var s = localStorage.getItem('calcOtop'); if(s){ state = JSON.parse(s); } }catch(e){}
   if(!state.zones) state.zones = [];
+  state.zones.forEach(function(z){
+    if(!z.items) z.items = [];
+    if(z.open == null) z.open = true;
+    if(z.thumbCheck !== 1 && z.items) z.items.forEach(function(it){ if(it.thumb && it.thumb.indexOf('blob:') === 0) it.thumb = null; });
+    if(z.items) z.thumbCheck = 1;
+  });
 }
 
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
@@ -124,7 +130,7 @@ function render(){
       + '<div class="toggler" data-act="toggle">📷 Скриншоты — '+z.items.length+' · всего '+hours.toFixed(2)+' ч <span data-act="arrow">'+(z.open?'▲':'▼')+'</span></div>'
       + '<div class="'+(z.open?'':'hidden')+'" data-part="items">';
     z.items.forEach(function(it, ii){
-      html += '<div class="item">'
+      html += '<div class="item" data-ii="'+ii+'">'
         + (it.thumb ? '<img class="thumb" src="'+it.thumb+'" alt="">' : '<div class="thumb"></div>')
         + '<div class="fld"><label>Дата</label><input type="date" data-act="itDate" value="'+esc(it.date||'')+'"></div>'
         + '<div class="fld"><label>ч</label><input type="number" data-act="itHours" step="0.01" min="0" value="'+esc(it.manual&&it.hours!=null?it.hours:(it.hours==null?'':it.hours))+'"></div>'
@@ -194,7 +200,8 @@ document.addEventListener('change', function(ev){
   else if(act === 'startDate'){ state.zones[zoneAt(t)].startDate = t.value; save(); }
   else if(act === 'itDate'){ state.zones[zoneAt(t)].items[+t.closest('[data-ii]').getAttribute('data-ii')].date = t.value; save(); }
   else if(act === 'itHours'){
-    var it = state.zones[zoneAt(t)].items[+t.closest('[data-ii]').getAttribute('data-ii')];
+    var node = t.closest('[data-ii]'); if(!node) return;
+    var it = state.zones[zoneAt(t)].items[+node.getAttribute('data-ii')];
     it.hours = t.value===''?null:(+t.value||0); it.manual = t.value!=='';
     save(); render();
   }
@@ -236,25 +243,43 @@ function processFile(job){
   var z = state.zones[job.zi], it = z.items[job.idx];
   if(!it) return Promise.resolve();
   return new Promise(function(res){
-    var url = URL.createObjectURL(job.file);
-    var img = new Image();
-    img.onload = function(){
-      it.thumb = url;
-      detectHours(img).then(function(h){
-        it.recognized = true;
-        if(!it.manual) it.hours = (h == null ? null : h);
-        save(); render(); res();
-      });
+    var fr = new FileReader();
+    fr.onload = function(){
+      it.dataUrl = fr.result;
+      loadImage(fr.result).then(function(img){
+        detectHours(img).then(function(h){
+          it.recognized = true;
+          if(!it.manual) it.hours = (h == null ? null : h);
+          it.thumb = makeThumb(img);
+          save(); render(); res();
+        });
+      }, function(){ it.recognized = false; it.hours = null; save(); render(); res(); });
     };
-    img.onerror = function(){ it.recognized = false; it.hours = null; save(); render(); res(); };
-    img.src = url;
+    fr.onerror = function(){ res(); };
+    fr.readAsDataURL(job.file);
   });
 }
+function makeThumb(img){
+  try{
+    var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    var s = Math.min(1, 96/Math.max(w,h));
+    var cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(w*s)); cv.height = Math.max(1, Math.round(h*s));
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    return cv.toDataURL('image/jpeg', 0.7);
+  }catch(e){ return ''; }
+}
 function reprocess(zi, ii){
-  var it = state.zones[zi].items[ii]; if(!it || !it.blobUrl) { /* файл недоступен после перезагрузки */ render(); return; }
-  var img = new Image();
-  img.onload = function(){ detectHours(img).then(function(h){ it.recognized = true; it.hours = (h==null?null:h); save(); render(); }); };
-  img.src = it.blobUrl;
+  var it = state.zones[zi].items[ii];
+  if(!it || !it.dataUrl){ render(); return; }
+  loadImage(it.dataUrl).then(function(img){
+    detectHours(img).then(function(h){
+      it.recognized = true;
+      if(!it.manual) it.hours = (h==null?null:h);
+      it.thumb = it.thumb || makeThumb(img);
+      save(); render();
+    });
+  }, function(){ render(); });
 }
 
 /* ---- детектор импульсов ---- */

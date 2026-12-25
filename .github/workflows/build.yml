@@ -1,9 +1,18 @@
-name: Сборка APK
+name: Сборка APK и публикация
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -47,3 +56,39 @@ jobs:
         with:
           name: CalcOtoplenie-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
+  pages:
+    runs-on: ubuntu-latest
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Забрать код
+        uses: actions/checkout@v4
+
+      - name: Подготовить index.html для сайта
+        run: |
+          mkdir -p site
+          if [ -f index.html ]; then
+            cp index.html site/index.html
+          elif ls *.html >/dev/null 2>&1; then
+            cp "$(ls -S *.html | head -1)" site/index.html
+          elif [ -f app/assets/index.html ]; then
+            cp app/assets/index.html site/index.html
+          else
+            echo "::error::index.html не найден для публикации"
+            exit 1
+          fi
+
+      - name: Настроить Pages
+        uses: actions/configure-pages@v5
+
+      - name: Загрузить сайт
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Опубликовать
+        id: deployment
+        uses: actions/deploy-pages@v4

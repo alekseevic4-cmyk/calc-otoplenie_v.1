@@ -21,6 +21,19 @@ jobs:
       - name: Забрать код
         uses: actions/checkout@v4
 
+      - name: Иконка из icon.png
+        run: |
+          if [ -f icon.png ]; then
+            mkdir -p app/src/main/res/mipmap-mdpi app/src/main/res/mipmap-hdpi app/src/main/res/mipmap-xhdpi app/src/main/res/mipmap-xxhdpi app/src/main/res/mipmap-xxxhdpi
+            for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+              cp icon.png app/src/main/res/mipmap-$d/ic_launcher.png
+              cp icon.png app/src/main/res/mipmap-$d/ic_launcher_round.png
+            done
+            echo "Иконка из icon.png добавлена в APK"
+          else
+            echo "::warning::icon.png не найден в корне — APK соберётся с иконкой по умолчанию"
+          fi
+
       - name: Подготовить index.html
         run: |
           mkdir -p app/assets

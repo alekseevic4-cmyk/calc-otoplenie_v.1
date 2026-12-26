@@ -30,19 +30,14 @@ jobs:
               cp icon.png app/src/main/res/mipmap-$d/ic_launcher_round.png
             done
             mkdir -p app/src/main/res/mipmap-anydpi-v26
-            for name in ic_launcher ic_launcher_round; do
-              cat > app/src/main/res/mipmap-anydpi-v26/$name.xml <<'EOF'
-            <?xml version="1.0" encoding="utf-8"?>
-            <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-                <background android:drawable="@mipmap/ic_launcher"/>
-                <foreground android:drawable="@mipmap/ic_launcher"/>
-            </adaptive-icon>
-            EOF
-            done
+            XML='<?xml version="1.0" encoding="utf-8"?><adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@mipmap/ic_launcher"/><foreground android:drawable="@mipmap/ic_launcher"/></adaptive-icon>'
+            echo "$XML" > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+            echo "$XML" > app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
             echo "Иконка из icon.png добавлена в APK"
           else
             echo "::warning::icon.png не найден в корне — APK соберётся с иконкой по умолчанию"
           fi
+
 
 
       - name: Подготовить index.html
